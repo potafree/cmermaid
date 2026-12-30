@@ -79,6 +79,14 @@ typedef enum {
   MM_ALIGN_RIGHT = 2
 } MMTextAlign;
 
+typedef enum {
+  MM_ROUTING_CURVED = 0,
+  MM_ROUTING_ORTHOGONAL = 1,
+  MM_ROUTING_COMPOUND = 2, /* compact compound ranking and orthogonal routing */
+  MM_ROUTING_COMPOUND_CURVED = 3, /* barycentric compound layout and curved edges */
+  MM_ROUTING_COMPOUND_BALANCED = 4 /* centered ranks with square orthogonal edges */
+} MMRouting;
+
 typedef struct {
   float x, y;
 } MMPoint;
@@ -130,6 +138,11 @@ typedef struct MMDrawList MMDrawList;
 
 /* Never returns NULL. opts may be NULL. Free with mm_drawlist_free. */
 MM_API MMDrawList *mm_layout(const char *src, int32_t len, const MMOptions *opts);
+
+/* Select flat or compound layout, with curved or orthogonal connectors.
+ * The options ABI and ownership rules are identical to mm_layout. */
+MM_API MMDrawList *mm_layout_with_routing(const char *src, int32_t len,
+                                         const MMOptions *opts, MMRouting routing);
 
 MM_API int32_t mm_drawlist_status(const MMDrawList *dl);
 /* NUL-terminated; empty when status is OK. */

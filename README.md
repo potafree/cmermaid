@@ -17,6 +17,7 @@ Extracted from Shinphony by Potafree LLC and licensed under the
 - **Zero C++ runtime**: compiles with a C99 compiler and the standard C/math libraries.
 - **Hardened for untrusted input**: explicit limits on source size (`1 MiB`), nodes (`5,000`), edges (`20,000`), and subgraphs (`1,000`), plus finite-coordinate clamping.
 - **Deterministic output**: byte-identical drawlists across repeated runs.
+- **Routing styles**: `MM_ROUTING_COMPOUND` aligns chains with rounded orthogonal edges, `MM_ROUTING_COMPOUND_BALANCED` centers rows with square orthogonal edges, and `MM_ROUTING_COMPOUND_CURVED` uses barycentric positioning with curved edges. All three use hierarchical subgraph ranking. `MM_ROUTING_ORTHOGONAL` and `mm_layout` retain the flat layout for native callers.
 
 ## Supported Syntax
 
@@ -98,3 +99,29 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 Licensed under the [Mozilla Public License Version 2.0 (MPL-2.0)](LICENSE).
 See [NOTICE](NOTICE) and [TRADEMARKS.md](TRADEMARKS.md) for attribution and
 trademark terms.
+
+### Web playground (WebAssembly)
+
+The browser playground uses the C99 flowchart engine compiled with Emscripten,
+with browser text measurement and an SVG renderer. Activate an Emscripten SDK
+and install Node.js, then run:
+
+```bash
+cd web
+npm ci
+npm run dev
+```
+
+For a static production build, run `npm run build` in `web/`. Serve the
+resulting `web/dist/` directory over HTTP. The generated JavaScript and WASM
+are bundled with the static site and no server-side layout service is needed.
+
+Use the Layout selector to compare three CMermaid presentation styles using
+compound layout, Mermaid Dagre and Mermaid ELK. Compact favors straight
+chains, Balanced Orthogonal centers each rank in model traversal order, and Classic Curves follows
+neighbor placement with smooth curved connectors.
+The color style selector is independent of layout. The reference renderers
+are loaded on demand. Orthogonal routing uses the existing layout's reserved
+inter-layer gaps. Compact mode aligns simple chains and subgraph ports, and
+routes cross-container feedback outside the main layout. Returns to the same
+destination can share a trunk. Self-loops retain curved connectors.

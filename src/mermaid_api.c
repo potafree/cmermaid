@@ -80,7 +80,7 @@ static TextSize estimate(String text, float font_size, float max_width) {
 
 
 Options resolve_options(const MMOptions *opts) {
-  Options o = {NULL, NULL, 14, 12, 12, 12, 8, 44, 28, 200, 8, 1};
+  Options o = {NULL, NULL, 14, 12, 12, 12, 8, 44, 28, 200, 8, 1, MM_ROUTING_CURVED};
   if (!opts) return o;
   o.measure = opts->measure;
   o.measure_ctx = opts->measure_ctx;
@@ -142,6 +142,10 @@ static MMDrawList oom_result = {
 };
 
 MMDrawList *mm_layout(const char *src, int32_t len, const MMOptions *opts) {
+  return mm_layout_with_routing(src, len, opts, MM_ROUTING_CURVED);
+}
+
+MMDrawList *mm_layout_with_routing(const char *src, int32_t len, const MMOptions *opts, MMRouting routing) {
   MMDrawList *dl = calloc(1, sizeof *dl);
   if (!dl) return &oom_result;
   Arena *arena = calloc(1, sizeof *arena);
@@ -161,6 +165,9 @@ MMDrawList *mm_layout(const char *src, int32_t len, const MMOptions *opts) {
       dl->unsupported_kind.data = copy_buffer(arena, parsed.kind.data, parsed.kind.len, 1, true);
     } else {
       Options o = resolve_options(opts);
+      o.routing = routing == MM_ROUTING_ORTHOGONAL || routing == MM_ROUTING_COMPOUND ||
+                  routing == MM_ROUTING_COMPOUND_CURVED || routing == MM_ROUTING_COMPOUND_BALANCED
+                  ? routing : MM_ROUTING_CURVED;
       Layout layout = {0};
       MMDrawList result = {0};
       layout_graph(arena, &parsed.graph, o, &layout);

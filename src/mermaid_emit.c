@@ -144,7 +144,8 @@ static void cluster(Emitter *ctx, size_t c) {
   float radius = 8 * ctx->s;
   rect(ctx, MM_OP_FILL_ROUNDED_RECT, MM_ROLE_SUBGRAPH_FILL, b.x, b.y, b.w, b.h, radius, 0, MM_STROKE_SOLID);
   rect(ctx, MM_OP_STROKE_ROUNDED_RECT, MM_ROLE_SUBGRAPH_STROKE, b.x, b.y, b.w, b.h, radius, 1 * ctx->s, MM_STROKE_SOLID);
-  text(ctx, MM_ROLE_SUBGRAPH_TITLE, ctx->g->clusters.data[c].title, b.x + ctx->pad, b.y + ctx->pad, b.title_w, b.title_h, ctx->o.title_font_size, MM_ALIGN_LEFT);
+  float title_x = compound_layout(ctx->o) ? b.x + (b.w - b.title_w) / 2 : b.x + ctx->pad;
+  text(ctx, MM_ROLE_SUBGRAPH_TITLE, ctx->g->clusters.data[c].title, title_x, b.y + ctx->pad, b.title_w, b.title_h, ctx->o.title_font_size, MM_ALIGN_LEFT);
 }
 
 static MMPoint clip_node(Emitter *ctx, int n, MMPoint toward) {
@@ -217,6 +218,145 @@ static MMPoint segment_tangent(Emitter *ctx, MMPoint a, MMPoint b) {
   return unit(sub(b, a), ctx->axis);
 }
 
+/* The layout supplies a free channel between each pair of adjacent layers.
+ * Connect through those channels, retaining the reserved dummy vertices. */
+static void route_point(Arena *arena, PointVec *path, MMPoint p) {
+  if (path->len) {
+    MMPoint last = path->data[path->len - 1];
+    MMPoint d = sub(p, last);
+    if (length(d) < 1e-4f) return;
+    if (path->len > 1) {
+      MMPoint previous = sub(last, path->data[path->len - 2]);
+      if (fabsf(previous.x * d.y - previous.y * d.x) < 1e-4f && dot(previous, d) > 0) {
+        path->data[path->len - 1] = p;
+        return;
+      }
+    }
+  }
+  V_PUSH(arena, *path, p);
+}
+
+static void cubic_line(Arena *arena, PointVec *curve, MMPoint end) {
+  MMPoint start = curve->data[curve->len - 1];
+  MMPoint d = sub(end, start);
+  if (length(d) < 1e-4f) return;
+  V_PUSH(arena, *curve, add(start, mul(d, 1.0f / 3)));
+  V_PUSH(arena, *curve, add(start, mul(d, 2.0f / 3)));
+  V_PUSH(arena, *curve, end);
+}
+
+static void rounded_route(Emitter *ctx, PointVec path, int style) {
+  Arena *arena = ctx->arena;
+  PointVec curve = {0};
+  V_PUSH(arena, curve, path.data[0]);
+  for (size_t i = 1; i + 1 < path.len; i++) {
+    MMPoint corner = path.data[i];
+    MMPoint in = sub(path.data[i - 1], corner);
+    MMPoint out = sub(path.data[i + 1], corner);
+    float radius = minf(7 * ctx->s, minf(length(in), length(out)) / 2);
+    MMPoint a = add(corner, mul(unit(in, ctx->axis), radius));
+    MMPoint b = add(corner, mul(unit(out, ctx->axis), radius));
+    cubic_line(arena, &curve, a);
+    V_PUSH(arena, curve, add(a, mul(sub(corner, a), 2.0f / 3)));
+    V_PUSH(arena, curve, add(b, mul(sub(corner, b), 2.0f / 3)));
+    V_PUSH(arena, curve, b);
+  }
+  cubic_line(arena, &curve, path.data[path.len - 1]);
+  if (curve.len > 1) points(ctx, MM_OP_STROKE_CUBIC, MM_ROLE_EDGE_STROKE, curve, line_width(ctx, style), style);
+}
+
+static bool emit_rounded_path(Emitter *ctx, PointVec path, Edge edge) {
+  if (path.len < 2) return false;
+  MMPoint start = path.data[0], end = path.data[path.len - 1];
+  MMPoint first_dir = unit(sub(path.data[1], start), ctx->axis);
+  MMPoint last_dir = unit(sub(end, path.data[path.len - 2]), ctx->axis);
+  float inset = arrow_inset(ctx, edge.style);
+  if (edge.arrow_start) {
+    float trim = minf(inset, length(sub(path.data[1], start)) / 2);
+    path.data[0] = add(start, mul(first_dir, trim));
+  }
+  if (edge.arrow_end) {
+    float trim = minf(inset, length(sub(end, path.data[path.len - 2])) / 2);
+    path.data[path.len - 1] = sub(end, mul(last_dir, trim));
+  }
+  if (ctx->o.routing == MM_ROUTING_COMPOUND_BALANCED) {
+    points(ctx, MM_OP_STROKE_POLYLINE, MM_ROLE_EDGE_STROKE, path, line_width(ctx, edge.style), edge.style);
+  } else {
+    rounded_route(ctx, path, edge.style);
+  }
+  if (edge.arrow_start) arrow(ctx, start, mul(first_dir, -1), edge.style);
+  if (edge.arrow_end) arrow(ctx, end, last_dir, edge.style);
+  return true;
+}
+
+static MMPoint orthogonal_port(Emitter *ctx, int endpoint, MMPoint center, MMPoint direction) {
+  if (endpoint >= 0) {
+    NodeBox box = ctx->l->nodes.data[endpoint];
+    return clip_node(ctx, endpoint, add(center, mul(direction, box.w + box.h)));
+  }
+  ClusterBox box = ctx->l->clusters.data[-endpoint - 1];
+  MMPoint middle = {box.x + box.w / 2, box.y + box.h / 2};
+  return add(middle, mul(direction, ctx->vertical ? box.h / 2 : box.w / 2));
+}
+
+static bool orthogonal_edge(Emitter *ctx, EdgeRoute r, Edge edge) {
+  Arena *arena = ctx->arena;
+  PointVec path = {0};
+  size_t last = r.waypoints.len - 1;
+  MMPoint a = r.waypoints.data[0], b = r.waypoints.data[last];
+  MMPoint direction = mul(ctx->axis, dot(sub(r.waypoints.data[1], a), ctx->axis) < 0 ? -1 : 1);
+  MMPoint end_direction = mul(ctx->axis, dot(sub(b, r.waypoints.data[last - 1]), ctx->axis) < 0 ? -1 : 1);
+  MMPoint start = orthogonal_port(ctx, edge.from, a, direction);
+  MMPoint end = orthogonal_port(ctx, edge.to, b, mul(end_direction, -1));
+  if (dot(sub(end, start), direction) <= 1e-4f) return false;
+  size_t first = 0, final = last - 1;
+  /* A cluster boundary may lie several ranks beyond its representative
+   * vertex. Skip intermediate waypoints inside that endpoint's boundary. */
+  if (edge.from < 0) {
+    while (first < final && dot(sub(r.waypoints.data[first + 1], start), direction) <= 0) first++;
+  }
+  if (edge.to < 0) {
+    while (final > first && dot(sub(r.waypoints.data[final], end), direction) >= 0) final--;
+  }
+  route_point(arena, &path, start);
+  for (size_t i = first; i <= final; i++) {
+    MMPoint p = i == first ? start : r.waypoints.data[i];
+    MMPoint q = i == final ? end : r.waypoints.data[i + 1];
+    MMPoint channel = r.channels.data[i];
+    if (ctx->vertical) {
+      float y = maxf(minf(p.y, q.y), minf(maxf(p.y, q.y), channel.y));
+      if ((edge.from < 0 && i == first) || (edge.to < 0 && i == final)) {
+        if (y == p.y || y == q.y) y = (p.y + q.y) / 2;
+      }
+      route_point(arena, &path, (MMPoint){p.x, y});
+      route_point(arena, &path, (MMPoint){q.x, y});
+    } else {
+      float x = maxf(minf(p.x, q.x), minf(maxf(p.x, q.x), channel.x));
+      if ((edge.from < 0 && i == first) || (edge.to < 0 && i == final)) {
+        if (x == p.x || x == q.x) x = (p.x + q.x) / 2;
+      }
+      route_point(arena, &path, (MMPoint){x, p.y});
+      route_point(arena, &path, (MMPoint){x, q.y});
+    }
+    route_point(arena, &path, q);
+  }
+  return emit_rounded_path(ctx, path, edge);
+}
+
+/* Monotone breadth interpolation lets Classic Curves pass through reserved
+ * label waypoints without restarting an S-curve at every intermediate rank. */
+static float classic_slope(Emitter *ctx, PointVec path, size_t i) {
+  if (!i || i + 1 >= path.len) return 0;
+  MMPoint a = sub(path.data[i], path.data[i - 1]);
+  MMPoint b = sub(path.data[i + 1], path.data[i]);
+  float ra = dot(a, ctx->axis), rb = dot(b, ctx->axis);
+  if (fabsf(ra) < 1e-4f || fabsf(rb) < 1e-4f || ra * rb <= 0) return 0;
+  MMPoint breadth = breadth_dir(ctx);
+  float m1 = dot(a, breadth) / ra, m2 = dot(b, breadth) / rb;
+  if (m1 * m2 <= 0) return 0;
+  return 2 * m1 * m2 / (m1 + m2);
+}
+
 static void edge(Emitter *ctx, size_t e) {
   Arena *arena = ctx->arena;
   const EdgeRoute r = ctx->l->edges.data[e];
@@ -224,6 +364,16 @@ static void edge(Emitter *ctx, size_t e) {
   if (!r.drawn || edge.invisible) return;
   if (r.self_loop) { self_loop(ctx, e); return; }
   if (r.waypoints.len < 2) return;
+  if (r.perimeter) {
+    PointVec path = {0};
+    for (size_t i = 0; i < r.waypoints.len; i++) route_point(arena, &path, r.waypoints.data[i]);
+    emit_rounded_path(ctx, path, edge);
+    return;
+  }
+  bool cluster_endpoint = edge.from < 0 || edge.to < 0;
+  if ((orthogonal_routing(ctx->o) || (compound_layout(ctx->o) && cluster_endpoint)) &&
+      (compound_layout(ctx->o) || !cluster_endpoint) &&
+      r.channels.len == r.waypoints.len - 1 && orthogonal_edge(ctx, r, edge)) return;
   PointVec q = {0};
   V_COPY(arena, q, r.waypoints);
   size_t m = q.len - 1;
@@ -243,7 +393,11 @@ static void edge(Emitter *ctx, size_t e) {
     MMPoint a = q.data[i], b = q.data[i + 1];
     float t = dot(sub(b, a), ctx->axis);
     MMPoint c1, c2;
-    if (fabsf(t) > 1) {
+    if (fabsf(t) > 1 && ctx->o.routing == MM_ROUTING_COMPOUND_CURVED) {
+      MMPoint breadth = breadth_dir(ctx);
+      c1 = add(a, add(mul(ctx->axis, t / 3), mul(breadth, classic_slope(ctx, q, i) * t / 3)));
+      c2 = sub(b, add(mul(ctx->axis, t / 3), mul(breadth, classic_slope(ctx, q, i + 1) * t / 3)));
+    } else if (fabsf(t) > 1) {
       c1 = add(a, mul(ctx->axis, t / 2));
       c2 = sub(b, mul(ctx->axis, t / 2));
     } else {
@@ -315,7 +469,9 @@ static void node(Emitter *ctx, size_t n) {
     case Rect:
     case Rounded:
     case Stadium: {
-      float radius = node.shape == Rect ? 4 * ctx->s : node.shape == Rounded ? 10 * ctx->s : h / 2;
+      float rect_radius = ctx->o.routing == MM_ROUTING_COMPOUND_BALANCED ? 0 :
+                          (ctx->o.routing == MM_ROUTING_ORTHOGONAL || ctx->o.routing == MM_ROUTING_COMPOUND ? 7 : 4);
+      float radius = node.shape == Rect ? rect_radius * ctx->s : node.shape == Rounded ? 10 * ctx->s : h / 2;
       if (node.shape == Rounded) radius = minf(radius, h / 2 - 1);
       rect(ctx, MM_OP_FILL_ROUNDED_RECT, fill, x0, y0, w, h, radius, 0, MM_STROKE_SOLID);
       rect(ctx, MM_OP_STROKE_ROUNDED_RECT, stroke, x0, y0, w, h, radius, lw, MM_STROKE_SOLID);

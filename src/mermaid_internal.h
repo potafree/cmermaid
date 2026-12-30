@@ -66,7 +66,18 @@ typedef struct {
   void *measure_ctx;
   float font_size, edge_label_font_size, title_font_size, node_padding_x, node_padding_y;
   float rank_gap, node_gap, max_label_width, padding, scale;
+  MMRouting routing;
 } Options;
+
+static inline bool compound_layout(Options o) {
+  return o.routing == MM_ROUTING_COMPOUND || o.routing == MM_ROUTING_COMPOUND_CURVED ||
+         o.routing == MM_ROUTING_COMPOUND_BALANCED;
+}
+
+static inline bool orthogonal_routing(Options o) {
+  return o.routing == MM_ROUTING_ORTHOGONAL || o.routing == MM_ROUTING_COMPOUND ||
+         o.routing == MM_ROUTING_COMPOUND_BALANCED;
+}
 
 Options resolve_options(const MMOptions *opts);
 typedef struct { float w, h; } TextSize;
@@ -78,9 +89,10 @@ VECTOR(NodeBoxVec, NodeBox);
 typedef struct { float x, y, w, h, title_w, title_h; } ClusterBox;
 VECTOR(ClusterBoxVec, ClusterBox);
 typedef struct {
-  bool drawn, self_loop;
+  bool drawn, self_loop, perimeter;
   int from, to;
   PointVec waypoints;
+  PointVec channels;
   bool has_label;
   float label_cx, label_cy, label_w, label_h;
 } EdgeRoute;

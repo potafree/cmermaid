@@ -95,6 +95,10 @@ if(CMERMAID_BUILD_TESTS)
     determinism_byte_exact
     bounds_and_arena_invariants
     c99_header_and_null_safety
+    orthogonal_routing
+    compound_routing
+    compound_spine_and_feedback
+    compound_presentation_modes
   )
 
   foreach(TEST_CASE IN LISTS CMERMAID_TEST_CASES)

@@ -567,6 +567,204 @@ static void test_c99_header_and_null_safety(void) {
   mm_drawlist_free(NULL);
 }
 
+static void test_orthogonal_routing(void) {
+  const char *directions[] = {"TD", "BT", "LR", "RL"};
+  for (size_t d = 0; d < sizeof directions / sizeof *directions; d++) {
+    char source[256];
+    snprintf(source, sizeof source, "flowchart %s\nA --> B & C\nB --> D\nC -->|label| D\nD --> A", directions[d]);
+    MMDrawList *original = layout(source, NULL);
+    MMDrawList *curved = mm_layout_with_routing(source, (int32_t)strlen(source), NULL, MM_ROUTING_CURVED);
+    MMDrawList *ortho = mm_layout_with_routing(source, (int32_t)strlen(source), NULL, MM_ROUTING_ORTHOGONAL);
+    MMDrawList *again = mm_layout_with_routing(source, (int32_t)strlen(source), NULL, MM_ROUTING_ORTHOGONAL);
+    CHECK(drawlists_equal(original, curved));
+    CHECK(drawlists_equal(ortho, again));
+    CHECK(!drawlists_equal(curved, ortho));
+    check_invariants(ortho);
+    const MMCommand *cmds = mm_drawlist_commands(ortho);
+    const MMPoint *points = mm_drawlist_points(ortho);
+    int edges = 0;
+    for (int i = 0; i < mm_drawlist_command_count(ortho); i++) {
+      const MMCommand c = cmds[i];
+      if (c.role != MM_ROLE_EDGE_STROKE || c.op != MM_OP_STROKE_CUBIC) continue;
+      edges++;
+      const MMPoint *p = points + c.point_off;
+      for (uint32_t j = 0; j + 3 < c.point_count; j += 3) {
+        CHECK(fabsf(p[j].x - p[j + 1].x) < 0.01f || fabsf(p[j].y - p[j + 1].y) < 0.01f);
+        CHECK(fabsf(p[j + 2].x - p[j + 3].x) < 0.01f || fabsf(p[j + 2].y - p[j + 3].y) < 0.01f);
+      }
+    }
+    CHECK_EQ_INT(edges, 5);
+    mm_drawlist_free(curved);
+    mm_drawlist_free(ortho);
+    mm_drawlist_free(again);
+  }
+}
+
+static void test_compound_routing(void) {
+  const char *directions[] = {"TD", "BT", "LR", "RL"};
+  for (size_t d = 0; d < sizeof directions / sizeof *directions; d++) {
+    char source[512];
+    snprintf(source, sizeof source,
+             "flowchart %s\nsubgraph Shared\nA[Read]\nB[Write]\nend\n"
+             "A --> C --> D --> E --> F --> B\nB --> G", directions[d]);
+    MMDrawList *flat = mm_layout_with_routing(source, (int32_t)strlen(source), NULL, MM_ROUTING_ORTHOGONAL);
+    MMDrawList *compact = mm_layout_with_routing(source, (int32_t)strlen(source), NULL, MM_ROUTING_COMPOUND);
+    MMDrawList *again = mm_layout_with_routing(source, (int32_t)strlen(source), NULL, MM_ROUTING_COMPOUND);
+    MMDrawList *curved = mm_layout_with_routing(source, (int32_t)strlen(source), NULL, MM_ROUTING_COMPOUND_CURVED);
+    MMDrawList *balanced = mm_layout_with_routing(source, (int32_t)strlen(source), NULL, MM_ROUTING_COMPOUND_BALANCED);
+    check_invariants(compact);
+    check_invariants(curved);
+    check_invariants(balanced);
+    CHECK(drawlists_equal(compact, again));
+    CHECK_EQ_INT(mm_drawlist_node_count(compact), 7);
+    CHECK_EQ_INT(mm_drawlist_edge_count(compact), 6);
+    Box before = {0}, after = {0}, curved_box = {0}, balanced_box = {0};
+    const MMCommand *cmds = mm_drawlist_commands(flat);
+    for (int i = 0; i < mm_drawlist_command_count(flat); i++) {
+      if (cmds[i].role == MM_ROLE_SUBGRAPH_FILL) before = cmd_box(flat, cmds[i]);
+    }
+    cmds = mm_drawlist_commands(compact);
+    int edges = 0;
+    for (int i = 0; i < mm_drawlist_command_count(compact); i++) {
+      if (cmds[i].role == MM_ROLE_SUBGRAPH_FILL) after = cmd_box(compact, cmds[i]);
+      if (cmds[i].role == MM_ROLE_EDGE_STROKE && cmds[i].op == MM_OP_STROKE_CUBIC) edges++;
+    }
+    CHECK_EQ_INT(edges, 6);
+    CHECK(d < 2 ? after.h < before.h / 2 : after.w < before.w / 2);
+    cmds = mm_drawlist_commands(curved);
+    for (int i = 0; i < mm_drawlist_command_count(curved); i++) {
+      if (cmds[i].role == MM_ROLE_SUBGRAPH_FILL) curved_box = cmd_box(curved, cmds[i]);
+    }
+    CHECK_NEAR(after.w, curved_box.w, 0.01f);
+    CHECK_NEAR(after.h, curved_box.h, 0.01f);
+    cmds = mm_drawlist_commands(balanced);
+    for (int i = 0; i < mm_drawlist_command_count(balanced); i++) {
+      if (cmds[i].role == MM_ROLE_SUBGRAPH_FILL) balanced_box = cmd_box(balanced, cmds[i]);
+    }
+    CHECK(d < 2 ? balanced_box.h < before.h / 2 : balanced_box.w < before.w / 2);
+    NodeInfo a, b;
+    CHECK(find_node(compact, "Read", &a) && find_node(compact, "Write", &b));
+    CHECK(contains(after, a.frame) && contains(after, b.frame));
+    CHECK(!intersects(a.frame, b.frame));
+    mm_drawlist_free(flat);
+    mm_drawlist_free(compact);
+    mm_drawlist_free(again);
+    mm_drawlist_free(curved);
+    mm_drawlist_free(balanced);
+  }
+  const char *nested = "flowchart TD\nsubgraph Outer\nsubgraph Inner\nA --> B\nend\nB --> C\nend\nC --> D --> A\n";
+  MMDrawList *compact = mm_layout_with_routing(nested, (int32_t)strlen(nested), NULL, MM_ROUTING_COMPOUND);
+  check_invariants(compact);
+  CHECK_EQ_INT(mm_drawlist_node_count(compact), 4);
+  CHECK_EQ_INT(mm_drawlist_edge_count(compact), 4);
+  mm_drawlist_free(compact);
+  const char *cluster_edge = "flowchart TD\nA --> Group\nsubgraph Group\nB --> C\nend\nGroup --> D\n";
+  compact = mm_layout_with_routing(cluster_edge, (int32_t)strlen(cluster_edge), NULL, MM_ROUTING_COMPOUND);
+  check_invariants(compact);
+  CHECK_EQ_INT(mm_drawlist_node_count(compact), 4);
+  CHECK_EQ_INT(mm_drawlist_edge_count(compact), 3);
+  int arrows = 0;
+  const MMCommand *cmds = mm_drawlist_commands(compact);
+  for (int i = 0; i < mm_drawlist_command_count(compact); i++) {
+    if (cmds[i].role == MM_ROLE_EDGE_ARROW) arrows++;
+  }
+  CHECK_EQ_INT(arrows, 3);
+  mm_drawlist_free(compact);
+}
+
+static void test_compound_spine_and_feedback(void) {
+  const char *source = "flowchart TD\nStart --> Collect\nsubgraph Group\n"
+      "A[One]\nB[Two]\nC[Three]\nend\nCollect --> Group\nGroup --> Process\n"
+      "Process --> Gate{Decision}\nGate --> Work & Skip & Stop\n"
+      "Work --> Review --> Result -->|feedback| Start\nSkip --> Save --> Start\n";
+  MMDrawList *dl = mm_layout_with_routing(source, (int32_t)strlen(source), NULL, MM_ROUTING_COMPOUND);
+  check_invariants(dl);
+  NodeInfo start, collect, process, gate, work, review, result;
+  CHECK(find_node(dl, "Start", &start) && find_node(dl, "Collect", &collect));
+  CHECK(find_node(dl, "Process", &process) && find_node(dl, "Decision", &gate));
+  CHECK(find_node(dl, "Work", &work) && find_node(dl, "Review", &review) && find_node(dl, "Result", &result));
+  CHECK_NEAR(cx(start.frame), cx(collect.frame), 0.01f);
+  CHECK_NEAR(cx(collect.frame), cx(process.frame), 0.01f);
+  CHECK_NEAR(cx(process.frame), cx(gate.frame), 0.01f);
+  CHECK_NEAR(cx(work.frame), cx(review.frame), 0.01f);
+  CHECK_NEAR(cx(review.frame), cx(result.frame), 0.01f);
+  const MMCommand *cmds = mm_drawlist_commands(dl);
+  const MMPoint *points = mm_drawlist_points(dl);
+  int feedback_count = 0;
+  float lane = 0;
+  for (int i = 0; i < mm_drawlist_command_count(dl); i++) {
+    MMCommand c = cmds[i];
+    if (c.role == MM_ROLE_SUBGRAPH_FILL) CHECK_NEAR(cx(cmd_box(dl, c)), cx(collect.frame), 0.01f);
+    if (c.role != MM_ROLE_EDGE_STROKE || c.op != MM_OP_STROKE_CUBIC) continue;
+    const MMPoint *p = points + c.point_off;
+    if (p[0].y <= p[c.point_count - 1].y) continue;
+    CHECK(c.point_count <= 28);
+    float longest = 0, x = 0;
+    for (uint32_t j = 0; j + 3 < c.point_count; j += 3) {
+      float dy = fabsf(p[j + 3].y - p[j].y);
+      if (fabsf(p[j + 3].x - p[j].x) < 0.01f && dy > longest) {
+        longest = dy;
+        x = p[j].x;
+      }
+    }
+    CHECK(longest > 100);
+    if (feedback_count) CHECK_NEAR(x, lane, 0.01f);
+    lane = x;
+    feedback_count++;
+  }
+  CHECK_EQ_INT(feedback_count, 2);
+  mm_drawlist_free(dl);
+}
+
+static void test_compound_presentation_modes(void) {
+  const char *source = "flowchart TD\nStart --> A & B & C\nA --> Continue --> Finish\nB --> Stop\nC --> Stop\n";
+  int32_t len = (int32_t)strlen(source);
+  MMDrawList *compact = mm_layout_with_routing(source, len, NULL, MM_ROUTING_COMPOUND);
+  MMDrawList *balanced = mm_layout_with_routing(source, len, NULL, MM_ROUTING_COMPOUND_BALANCED);
+  MMDrawList *curved = mm_layout_with_routing(source, len, NULL, MM_ROUTING_COMPOUND_CURVED);
+  check_invariants(compact);
+  check_invariants(balanced);
+  check_invariants(curved);
+  NodeInfo ca, cf, ba, bb, bc, bf;
+  CHECK(find_node(compact, "A", &ca) && find_node(compact, "Finish", &cf));
+  CHECK(find_node(balanced, "A", &ba) && find_node(balanced, "Finish", &bf));
+  CHECK(find_node(balanced, "B", &bb) && find_node(balanced, "C", &bc));
+  CHECK(cx(ba.frame) < cx(bb.frame) && cx(bb.frame) < cx(bc.frame));
+  float compact_offset = fabsf(cx(ca.frame) - cx(cf.frame));
+  float balanced_offset = fabsf(cx(ba.frame) - cx(bf.frame));
+  CHECK(compact_offset < 3);
+  CHECK(balanced_offset > compact_offset + 10);
+  const MMCommand *cmds = mm_drawlist_commands(balanced);
+  const MMPoint *points = mm_drawlist_points(balanced);
+  int square_edges = 0;
+  for (int i = 0; i < mm_drawlist_command_count(balanced); i++) {
+    MMCommand c = cmds[i];
+    if (c.role != MM_ROLE_EDGE_STROKE) continue;
+    CHECK_EQ_INT(c.op, MM_OP_STROKE_POLYLINE);
+    square_edges++;
+    for (uint32_t j = 1; j < c.point_count; j++) {
+      MMPoint a = points[c.point_off + j - 1], b = points[c.point_off + j];
+      CHECK(fabsf(a.x - b.x) < 0.01f || fabsf(a.y - b.y) < 0.01f);
+    }
+  }
+  CHECK_EQ_INT(square_edges, 7);
+  cmds = mm_drawlist_commands(curved);
+  points = mm_drawlist_points(curved);
+  bool smooth_bend = false;
+  for (int i = 0; i < mm_drawlist_command_count(curved); i++) {
+    MMCommand c = cmds[i];
+    if (c.role != MM_ROLE_EDGE_STROKE || c.op != MM_OP_STROKE_CUBIC) continue;
+    for (uint32_t j = 3; j < c.point_count; j += 3) {
+      MMPoint a = points[c.point_off + j - 3], b = points[c.point_off + j];
+      if (fabsf(a.x - b.x) > 8 && fabsf(a.y - b.y) > 8) smooth_bend = true;
+    }
+  }
+  CHECK(smooth_bend);
+  mm_drawlist_free(compact);
+  mm_drawlist_free(balanced);
+  mm_drawlist_free(curved);
+}
+
 typedef struct {
   const char *name;
   void (*fn)(void);
@@ -591,6 +789,10 @@ static const TestEntry kTests[] = {
     {"determinism_byte_exact", test_determinism_byte_exact},
     {"bounds_and_arena_invariants", test_bounds_and_arena_invariants},
     {"c99_header_and_null_safety", test_c99_header_and_null_safety},
+    {"orthogonal_routing", test_orthogonal_routing},
+    {"compound_routing", test_compound_routing},
+    {"compound_spine_and_feedback", test_compound_spine_and_feedback},
+    {"compound_presentation_modes", test_compound_presentation_modes},
 };
 
 
