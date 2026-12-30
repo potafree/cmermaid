@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import './style.css';
 import { createEngine, renderSvg, compareSvg, diagramPalette } from './engine.js';
 import { renderReference } from './reference.js';

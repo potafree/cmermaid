@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import { diagramPalette } from './engine.js';
 
 let queue = Promise.resolve();

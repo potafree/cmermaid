@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 const font = 'system-ui, Segoe UI, sans-serif';
 const context = document.createElement('canvas').getContext('2d');
 const decoder = new TextDecoder();

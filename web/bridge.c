@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 #include "cmermaid.h"
 #include <emscripten.h>
 #include <stddef.h>

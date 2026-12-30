@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import { spawnSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
