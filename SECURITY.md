@@ -6,7 +6,7 @@ Please report security issues privately rather than opening a public issue.
 
 - Use GitHub's **Report a vulnerability** (private security advisory) on this
   repository once it is public.
-- Otherwise, use the contact details at <https://potafree.net/shinphony>.
+- Otherwise, use the contact details at <https://shinphony.app/support/>.
 
 Please include the commit or version, build flags, platform, impact, and a
 minimal Mermaid input that reproduces the problem. We aim to acknowledge reports
