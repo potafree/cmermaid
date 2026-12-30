@@ -1,0 +1,22 @@
+# Build outputs
+build/
+.build/
+.swiftpm/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+CTestTestfile.cmake
+Testing/
+*.o
+*.a
+*.so
+*.dylib
+*.lib
+*.dll
+
+# IDE and OS
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*~

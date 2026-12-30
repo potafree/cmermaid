@@ -1,0 +1,17 @@
+# CMermaid
+
+Copyright (c) 2026 Potafree LLC.
+
+CMermaid is a zero-dependency C99 Mermaid flowchart layout engine behind a flat
+C99 POD drawlist ABI, extracted from Shinphony and released as standalone open
+source software under the Mozilla Public License Version 2.0 (MPL-2.0).
+
+## License
+
+The source code in this repository is licensed under the Mozilla Public License
+Version 2.0. See [LICENSE](LICENSE) for the full text.
+
+## Trademarks
+
+"Potafree", "Shinphony", and associated logos are trademarks of Potafree LLC
+and are not licensed under the MPL-2.0. See [TRADEMARKS.md](TRADEMARKS.md).
